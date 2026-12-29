@@ -2,6 +2,7 @@ package com.cargo.controller;
 
 import com.cargo.dto.CreateBookingRequest;
 import com.cargo.dto.ExtendBookingRequest;
+import com.cargo.dto.ReturnBookingRequest;
 import com.cargo.model.Booking;
 import com.cargo.service.BookingService;
 import java.util.Map;
@@ -27,6 +28,11 @@ public class BookingController {
     return bookingService.listBookings(status, carType, page, size);
   }
 
+  @GetMapping("/report")
+  public Map<String, Object> getMonthlyReport(@RequestParam(required = false) String month) {
+    return bookingService.getMonthlyReport(month);
+  }
+
   @GetMapping("/{id}")
   public Map<String, Object> getBookingDetail(@PathVariable Long id) {
     return bookingService.getBookingDetail(id);
@@ -48,5 +54,15 @@ public class BookingController {
       @PathVariable Long id,
       @RequestBody(required = false) ExtendBookingRequest request) {
     return bookingService.extendBooking(id, request != null ? request.getExtraDays() : null);
+  }
+
+  @PostMapping("/{id}/return")
+  public Map<String, Object> returnCar(
+      @PathVariable Long id,
+      @RequestBody(required = false) ReturnBookingRequest request) {
+    return bookingService.returnCar(
+        id,
+        request != null ? request.getKmDriven() : null,
+        request != null ? request.getReturnTime() : null);
   }
 }
