@@ -1,9 +1,9 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 06
-- **Họ và tên:** (Cần điền)
-- **Lớp:** (Cần điền)
-- **Link repository GitHub:** (Cần điền trước khi nộp)
+- **Họ và tên:** Phan Lê Duy Thịnh
+- **Lớp:** (k24)
+- **Link repository GitHub:** (https://github.com/5555wk7yt4-lab?tab=repositories)
 - **Hệ điều hành:** Windows (Microsoft Windows NT 10.0.22621.0)
 - **Phiên bản Java, Node.js:** Java 23.0.2 (bytecode target Java 17 qua `options.release = 17` do máy không cài sẵn JDK 17), Node.js v22.18.0
 
