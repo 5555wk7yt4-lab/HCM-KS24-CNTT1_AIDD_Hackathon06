@@ -5,6 +5,7 @@ import com.cargo.exception.ApiException;
 import com.cargo.model.Booking;
 import com.cargo.model.BookingStatus;
 import com.cargo.model.Car;
+import com.cargo.model.CarType;
 import com.cargo.repository.BookingRepository;
 import com.cargo.repository.CarRepository;
 import java.time.LocalDate;
@@ -20,6 +21,9 @@ import org.springframework.stereotype.Service;
 @Service
 public class BookingService {
   public static final int MAX_BOOKING_DAYS = 30;
+  public static final int DEFAULT_PAGE_SIZE = 10;
+  public static final int MAX_PAGE_SIZE = 50;
+  public static final int MAX_PICKUP_DELAY_DAYS = 1;
   private static final List<BookingStatus> HOLDING_STATUSES = List.of(BookingStatus.BOOKED, BookingStatus.ON_TRIP);
 
   private final BookingRepository bookingRepository;
@@ -58,11 +62,27 @@ public class BookingService {
     return !startA.isAfter(endB.plusDays(1)) && !startB.isAfter(endA.plusDays(1));
   }
 
+  /** Parses a positive whole number (>= 1) with no upper limit; very long numbers clamp to Long.MAX_VALUE. */
+  private long parseWholeNumber(String raw, long defaultValue, String fieldName) {
+    if (raw == null || raw.isEmpty()) {
+      return defaultValue;
+    }
+    if (!raw.matches("^\\d+$")) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " must be a whole number");
+    }
+    String digits = raw.replaceFirst("^0+(?=\\d)", "");
+    long value = digits.length() > 18 ? Long.MAX_VALUE : Long.parseLong(digits);
+    if (value < 1) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " must be 1 or more");
+    }
+    return value;
+  }
+
   public List<Car> listCars() {
     return carRepository.findAllByOrderByIdAsc();
   }
 
-  public Map<String, Object> listBookings(String statusFilter, int page, int size) {
+  public Map<String, Object> listBookings(String statusFilter, String carTypeFilter, String rawPage, String rawSize) {
     BookingStatus status = null;
     if (statusFilter != null && !statusFilter.isEmpty()) {
       try {
@@ -71,17 +91,34 @@ public class BookingService {
         throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid status filter");
       }
     }
+    CarType carType = null;
+    if (carTypeFilter != null && !carTypeFilter.isEmpty()) {
+      try {
+        carType = CarType.valueOf(carTypeFilter);
+      } catch (IllegalArgumentException ex) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid carType filter");
+      }
+    }
+    long page = parseWholeNumber(rawPage, 1, "page");
+    long size = parseWholeNumber(rawSize, DEFAULT_PAGE_SIZE, "size");
+    if (size > MAX_PAGE_SIZE) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "size must be between 1 and " + MAX_PAGE_SIZE);
+    }
 
     List<Booking> bookings = bookingRepository.findAllByOrderByIdAsc();
     if (status != null) {
       final BookingStatus targetStatus = status;
       bookings = bookings.stream().filter(b -> b.getStatus() == targetStatus).toList();
     }
+    if (carType != null) {
+      final CarType targetType = carType;
+      bookings = bookings.stream().filter(b -> b.getCar().getCarType() == targetType).toList();
+    }
 
     int totalItems = bookings.size();
-    int totalPages = (totalItems + size - 1) / size;
-    int fromIndex = Math.min(page * size, totalItems);
-    int toIndex = Math.min(fromIndex + size, totalItems);
+    int totalPages = (int) ((totalItems + size - 1) / size);
+    int fromIndex = page - 1 >= totalPages ? totalItems : (int) ((page - 1) * size);
+    int toIndex = (int) Math.min(fromIndex + size, totalItems);
 
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("bookings", bookings.subList(fromIndex, toIndex));
@@ -92,8 +129,14 @@ public class BookingService {
     return result;
   }
 
-  private boolean hasConflict(Long carId, LocalDate start, LocalDate end) {
+  private Booking findBooking(Long bookingId) {
+    return bookingRepository.findById(bookingId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Booking not found"));
+  }
+
+  private boolean hasConflict(Long carId, Long ignoredBookingId, LocalDate start, LocalDate end) {
     return bookingRepository.findByCarIdAndStatusIn(carId, HOLDING_STATUSES).stream()
+        .filter(other -> !other.getId().equals(ignoredBookingId))
         .anyMatch(other -> tooClose(start, end, other.getStartDate(), other.getEndDate()));
   }
 
@@ -118,7 +161,7 @@ public class BookingService {
     if (days > MAX_BOOKING_DAYS) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "A booking lasts at most 30 days");
     }
-    if (hasConflict(car.getId(), startDate, endDate)) {
+    if (hasConflict(car.getId(), -1L, startDate, endDate)) {
       throw new ApiException(HttpStatus.CONFLICT, "Car is booked too close to this period (one cleaning day is needed)");
     }
 
@@ -129,6 +172,20 @@ public class BookingService {
     booking.setEndDate(endDate);
     booking.setRentalFee((int) days * car.getDailyRate());
     booking.setStatus(BookingStatus.BOOKED);
+    return bookingRepository.save(booking);
+  }
+
+  public Booking pickUpCar(Long bookingId) {
+    Booking booking = findBooking(bookingId);
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED bookings can be picked up");
+    }
+    LocalDate today = getToday();
+    long daysSinceStart = ChronoUnit.DAYS.between(booking.getStartDate(), today);
+    if (daysSinceStart < 0 || daysSinceStart > MAX_PICKUP_DELAY_DAYS) {
+      throw new ApiException(HttpStatus.CONFLICT, "Pick-up is only allowed on the start date or the day after");
+    }
+    booking.setStatus(BookingStatus.ON_TRIP);
     return bookingRepository.save(booking);
   }
 }
